@@ -1,4 +1,5 @@
 #include "falcon-package-manager/PackageManager.hpp"
+#include "falcon-package-manager/ArchiveUtils.hpp"
 #include "falcon-package-manager/PackageCache.hpp"
 #include <iostream>
 #include <set>
@@ -19,17 +20,18 @@ PackageManager::PackageManager(const std::filesystem::path &start) {
 
   // Initialize global search paths from environment or defaults
   const char *env_paths = std::getenv("FALCON_LIBRARY_PATH");
-  if (env_paths) {
+  if (env_paths != nullptr) {
     std::string paths_str(env_paths);
     std::string token;
     std::istringstream iss(paths_str);
     while (std::getline(iss, token, ':')) {
-      if (!token.empty())
-        search_paths_.push_back(token);
+      if (!token.empty()) {
+        search_paths_.emplace_back(token);
+      }
     }
   }
   // Default system path
-  search_paths_.push_back("/opt/falcon/packages");
+  search_paths_.emplace_back("/opt/falcon/packages");
 
   auto cache_dir = project_root_ / ".falcon" / "cache";
   cache_ = std::make_unique<PackageCache>(cache_dir);
@@ -68,7 +70,7 @@ void PackageManager::build(const std::filesystem::path &dir,
                                cpp_path.string());
     }
     const char *cxx_compiler = std::getenv("CXX");
-    if (cxx_compiler) {
+    if (cxx_compiler != nullptr) {
       std::cout << "Using CXX: " << cxx_compiler << "\n";
     } else {
       std::cout << "Using default compiler: g++\n";
@@ -101,12 +103,15 @@ void PackageManager::build(const std::filesystem::path &dir,
 
 std::optional<std::filesystem::path>
 PackageManager::find_package_manifest(const std::filesystem::path &dir) {
-  if (!std::filesystem::is_directory(dir))
+  if (!std::filesystem::is_directory(dir)) {
     return std::nullopt;
-  if (std::filesystem::exists(dir / "falcon.yml"))
+  }
+  if (std::filesystem::exists(dir / "falcon.yml")) {
     return dir / "falcon.yml";
-  if (std::filesystem::exists(dir / "falcon.yaml"))
+  }
+  if (std::filesystem::exists(dir / "falcon.yaml")) {
     return dir / "falcon.yaml";
+  }
   return std::nullopt;
 }
 
@@ -147,7 +152,7 @@ std::vector<InstalledPackage> PackageManager::list() const {
     for (const auto &pkg_root : discovered) {
       try {
         auto m = PackageManifest::load(pkg_root / "falcon.yml");
-        if (seen_names.find(m.name) == seen_names.end()) {
+        if (!seen_names.contains(m.name)) {
           InstalledPackage pkg;
           pkg.name = m.name;
           pkg.version = m.version;
@@ -171,8 +176,9 @@ void PackageManager::install(const std::string &source,
   bool is_github = source.starts_with("github.com/") ||
                    source.starts_with("https://github.com/");
   std::string normalized_source = source;
-  if (normalized_source.starts_with("https://github.com/"))
+  if (normalized_source.starts_with("https://github.com/")) {
     normalized_source = normalized_source.substr(8);
+  }
 
   if (is_github) {
     auto resolved =
@@ -180,8 +186,9 @@ void PackageManager::install(const std::string &source,
     std::string dep_name = resolved.module_name;
 
     for (const auto &d : manifest_.dependencies) {
-      if (d.name == dep_name)
+      if (d.name == dep_name) {
         return; // Already installed
+      }
     }
 
     Dependency d;
@@ -204,26 +211,21 @@ void PackageManager::install(const std::string &source,
 
       std::string stem = src_path.filename().string();
       stem = stem.substr(0, stem.find(".tar.gz"));
-      
+
       auto extract_dir = cache_->cache_dir() / stem;
       std::filesystem::create_directories(extract_dir);
 
       std::cout << "Extracting " << source << " to " << extract_dir << "...\n";
-      std::string tar_cmd = "tar -xzf \"" + src_path.string() + "\" -C \"" +
-                            extract_dir.string() + "\"";
-      
-      // If the tarball contains a single top-level directory, we might want --strip-components=1
-      // but let's assume it's a flat package for now, or check after extraction.
-      int ret = system(tar_cmd.c_str());
-      if (ret != 0) {
-        throw std::runtime_error("Failed to extract tarball: " + source);
-      }
-      
+      extract_tarball(src_path, extract_dir);
+
       pkg_path = extract_dir;
-      // If the root doesn't have a falcon.yml, check if there's a single subdirectory that does.
+      // If the root doesn't have a falcon.yml, check if there's a single
+      // subdirectory that does.
       if (!std::filesystem::exists(extract_dir / "falcon.yml")) {
-        for (const auto& entry : std::filesystem::directory_iterator(extract_dir)) {
-          if (entry.is_directory() && std::filesystem::exists(entry.path() / "falcon.yml")) {
+        for (const auto &entry :
+             std::filesystem::directory_iterator(extract_dir)) {
+          if (entry.is_directory() &&
+              std::filesystem::exists(entry.path() / "falcon.yml")) {
             pkg_path = entry.path();
             break;
           }
@@ -240,12 +242,13 @@ void PackageManager::install(const std::string &source,
     auto manifest = PackageManifest::load(pkg_path / "falcon.yml");
     std::string dep_name = manifest.name;
     if (dep_name.empty()) {
-        dep_name = pkg_path.stem().string();
+      dep_name = pkg_path.stem().string();
     }
 
     for (const auto &d : manifest_.dependencies) {
       if (d.name == dep_name) {
-        std::cout << "Package '" << dep_name << "' is already in dependencies.\n";
+        std::cout << "Package '" << dep_name
+                  << "' is already in dependencies.\n";
         return;
       }
     }

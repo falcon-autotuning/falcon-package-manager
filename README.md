@@ -15,7 +15,7 @@ components.
 ### 1. Build & Install
 
 ```bash
-# From falcon-lib root
+# From std-lib root
 make package-manager    # shortcut if defined in the root Makefile, OR:
 
 cd package-manager

@@ -58,9 +58,9 @@ int main(int argc, char *argv[]) {
 
     if (cmd == "list" || cmd == "--list") {
       auto pkgs = pm.list();
-      if (pkgs.empty())
+      if (pkgs.empty()) {
         std::cout << "(no packages available)\n";
-      else {
+      } else {
         std::cout << "Available Falcon Packages:\n";
         for (const auto &p : pkgs) {
           std::cout << "  - " << p.name << " (" << p.version << ")";
@@ -74,15 +74,17 @@ int main(int argc, char *argv[]) {
     }
 
     if (cmd == "--install") {
-      if (argc < 3)
+      if (argc < 3) {
         return 1;
+      }
       pm.install(argv[2], (argc >= 4) ? argv[3] : "*");
       return 0;
     }
 
     if (cmd == "--remove") {
-      if (argc < 3)
+      if (argc < 3) {
         return 1;
+      }
       pm.remove(argv[2]);
       return 0;
     }

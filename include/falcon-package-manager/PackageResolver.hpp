@@ -1,6 +1,5 @@
 #pragma once
 #include <filesystem>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -142,10 +141,10 @@ private:
   static std::pair<std::string, std::string>
   find_package_root_in_path(const GitHubURL &url);
 
-  std::filesystem::path download_github_package(const std::string &owner,
-                                                const std::string &repo,
-                                                const std::string &version,
-                                                const std::string &package_dir);
+  std::filesystem::path
+  download_github_package(const std::string &owner, const std::string &repo,
+                          const std::string &version,
+                          const std::filesystem::path &package_subdir);
 
   static std::string http_get(const std::string &url);
 

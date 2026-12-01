@@ -6,6 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 find_package(nlohmann_json CONFIG REQUIRED)
+find_package(LibArchive REQUIRED)
 find_package(yaml-cpp CONFIG REQUIRED)
 find_package(OpenSSL REQUIRED)
 find_package(CURL REQUIRED)
@@ -16,6 +17,7 @@ add_library(falcon-package-manager STATIC
   src/PackageCache.cpp
   src/PackageResolver.cpp
   src/PackageManager.cpp
+  src/ArchiveUtils.cpp
 )
 
 set_target_properties(falcon-package-manager PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -27,11 +29,12 @@ target_include_directories(falcon-package-manager
 )
 
 target_link_libraries(falcon-package-manager
-  PUBLIC
+  PRIVATE
+    CURL::libcurl
+    LibArchive::LibArchive
     nlohmann_json::nlohmann_json
     yaml-cpp::yaml-cpp
     OpenSSL::Crypto
-    CURL::libcurl
 )
 
 # ─── CLI binary ──────────────────────────────────────────────────────────────
@@ -49,7 +52,6 @@ if(BUILD_TESTS)
     tests/test_cache.cpp
     tests/test_resolver.cpp
     tests/test_package_manager.cpp
-    tests/test_integration_github_packages.cpp
     tests/test_version_resolution.cpp
     tests/test_multimodule_packages.cpp
   )

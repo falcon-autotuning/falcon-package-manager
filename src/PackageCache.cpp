@@ -24,8 +24,9 @@ static std::string bytes_to_hex(const unsigned char *buf, size_t len) {
 
 std::string PackageCache::sha256_string(const std::string &data) {
   EVP_MD_CTX *ctx = EVP_MD_CTX_new();
-  if (!ctx)
+  if (ctx == nullptr) {
     throw std::runtime_error("EVP_MD_CTX_new failed");
+  }
 
   unsigned char hash[EVP_MAX_MD_SIZE];
   unsigned int hash_len = 0;
@@ -42,8 +43,9 @@ std::string PackageCache::sha256_string(const std::string &data) {
 
 std::string PackageCache::sha256_file(const std::filesystem::path &path) {
   std::ifstream f(path, std::ios::binary);
-  if (!f.is_open())
+  if (!f.is_open()) {
     throw std::runtime_error("Cannot open for hashing: " + path.string());
+  }
   std::ostringstream ss;
   ss << f.rdbuf();
   return sha256_string(ss.str());

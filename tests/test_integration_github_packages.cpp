@@ -27,42 +27,45 @@ inline void require_network() {
 
 class GitHubPackageIntegrationTest : public ::testing::Test {
 protected:
-  fs::path tmp_;
+  static fs::path tmp_;
 
-  void SetUp() override {
+  static void SetUpTestSuite() {
+    require_network();
+
     tmp_ = fs::temp_directory_path() / "falcon_pm_github_integration";
+
+    fs::remove_all(tmp_);
     fs::create_directories(tmp_);
+
+    falcon::pm::PackageManager::init(tmp_, "test-project");
   }
 
-  void TearDown() override { fs::remove_all(tmp_); }
+  static void TearDownTestSuite() { fs::remove_all(tmp_); }
 };
 
+fs::path GitHubPackageIntegrationTest::tmp_;
+
 TEST_F(GitHubPackageIntegrationTest, InstallArrayPackageFromGitHub) {
-  require_network();
-  falcon::pm::PackageManager::init(tmp_, "test-project");
   falcon::pm::PackageManager pm(tmp_);
 
   std::string array_url =
-      "github.com/falcon-autotuning/falcon-lib/libs/collections/array";
+      "github.com/falcon-autotuning/std-lib/collections/array";
 
   try {
     pm.install(array_url);
-    EXPECT_EQ(pm.manifest().dependencies.size(), 1u);
-    EXPECT_EQ(pm.manifest().dependencies[0].name, "array");
+    EXPECT_EQ(pm.manifest().dependencies.size(), 1U);
+    EXPECT_EQ(pm.manifest().dependencies.front().name, "array");
   } catch (const std::exception &e) {
     GTEST_SKIP() << "Network error: " << e.what();
   }
 }
 
 TEST_F(GitHubPackageIntegrationTest, ResolveImportsFromGitHubPackages) {
-  require_network();
-  falcon::pm::PackageManager::init(tmp_, "test-project");
   falcon::pm::PackageManager pm(tmp_);
 
   std::string array_url =
-      "github.com/falcon-autotuning/falcon-lib/libs/collections/array";
-  std::string map_url =
-      "github.com/falcon-autotuning/falcon-lib/libs/collections/map";
+      "github.com/falcon-autotuning/std-lib/collections/array";
+  std::string map_url = "github.com/falcon-autotuning/std-lib/collections/map";
 
   try {
     pm.install(array_url);
@@ -84,12 +87,10 @@ TEST_F(GitHubPackageIntegrationTest, ResolveImportsFromGitHubPackages) {
 }
 
 TEST_F(GitHubPackageIntegrationTest, CachingPreventsRedundantDownloads) {
-  require_network();
-  falcon::pm::PackageManager::init(tmp_, "test-project");
   falcon::pm::PackageManager pm(tmp_);
 
   std::string array_url =
-      "github.com/falcon-autotuning/falcon-lib/libs/collections/array";
+      "github.com/falcon-autotuning/std-lib/collections/array";
 
   try {
     pm.install(array_url);
@@ -105,23 +106,43 @@ TEST_F(GitHubPackageIntegrationTest, CachingPreventsRedundantDownloads) {
 }
 
 TEST_F(GitHubPackageIntegrationTest, PackageStructureIsMaintained) {
-  require_network();
-  falcon::pm::PackageManager::init(tmp_, "test-project");
   falcon::pm::PackageManager pm(tmp_);
 
   std::string array_url =
-      "github.com/falcon-autotuning/falcon-lib/libs/collections/array";
+      "github.com/falcon-autotuning/std-lib/collections/array";
 
   try {
     pm.install(array_url);
 
-    auto cache_dir = tmp_ / ".falcon" / "cache" / "falcon-lib";
-    auto package_dir = cache_dir / "libs" / "collections" / "array";
+    auto cache_dir = tmp_ / ".falcon" / "cache" / "std-lib";
+    auto package_dir = cache_dir / "collections" / "array";
 
     EXPECT_TRUE(std::filesystem::exists(package_dir));
     EXPECT_TRUE(std::filesystem::exists(package_dir / "falcon.yml"));
     EXPECT_TRUE(std::filesystem::exists(package_dir / "array.fal"));
   } catch (const std::exception &e) {
     GTEST_SKIP() << "Network error: " << e.what();
+  }
+}
+
+TEST_F(GitHubPackageIntegrationTest,
+       NestedModulePathDoesNotRequireOwnFalconManifest) {
+  falcon::pm::PackageManager pm(tmp_);
+
+  const std::string import_path =
+      "github.com/falcon-autotuning/std-lib/collections/array/tests";
+
+  try {
+    auto resolved = pm.resolve_imports(tmp_ / "dummy.fal", {import_path});
+
+    ASSERT_EQ(resolved.size(), 1u);
+
+    // The important assertion:
+    // resolution succeeded even though
+    // libs/collections/tests likely has no falcon.yml.
+    EXPECT_TRUE(std::filesystem::exists(resolved.front().absolute_path));
+
+  } catch (const std::exception &e) {
+    FAIL() << e.what();
   }
 }
