@@ -1,5 +1,6 @@
 #pragma once
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -44,9 +45,10 @@ public:
     std::filesystem::path cached_path;   ///< Path inside .falcon/cache/
     std::filesystem::path
         package_root; ///< Root of the package (for FFI/relative resolution)
-    std::string module_name; ///< e.g. "array" from package name
-    std::string sha256;      ///< SHA-256 of the resolved file
-    bool is_package;         ///< True if this is a package import
+    std::string module_name;      ///< e.g. "array" from package name
+    std::string sha256;           ///< SHA-256 of the resolved file
+    std::string resolved_version; ///< Version of the package
+    bool is_package;              ///< True if this is a package import
   };
 
   /**
@@ -191,6 +193,13 @@ private:
    * @throws std::runtime_error if the version format is invalid
    */
   static std::tuple<int, int, int> parse_semver(const std::string &version_str);
+  struct VersionedImport {
+    std::string import_path;
+    std::string resolved_version;
+  };
+  VersionedImport
+  resolve_import_version(const std::string &import_path,
+                         const std::optional<std::string> &manifest_version);
 
   std::filesystem::path project_root_;
   std::vector<std::filesystem::path> search_paths_;

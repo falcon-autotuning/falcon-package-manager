@@ -61,10 +61,18 @@ DownloadResult download_file(const std::string &url,
   curl_easy_setopt(curl.get(), CURLOPT_FAILONERROR, 1L);
   curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, write_file);
   curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, file.get());
+  curl_easy_setopt(curl.get(), CURLOPT_USERAGENT, "falcon-package-manager/1.0");
 
   auto rc = curl_easy_perform(curl.get());
   if (rc != CURLE_OK) {
-    return {.success = false, .error = curl_easy_strerror(rc)};
+    long response_code = 0;
+    curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &response_code);
+
+    return {
+        .success = false,
+        .error = std::string(curl_easy_strerror(rc)) + " (HTTP " +
+                 std::to_string(response_code) + ")",
+    };
   }
 
   return {.success = true};
@@ -84,6 +92,7 @@ resolve_as_package(const std::filesystem::path &abs) {
       .package_root = abs,
       .module_name = abs.stem().string(),
       .sha256 = "",
+      .resolved_version = "local",
       .is_package = true,
   };
 }
@@ -99,6 +108,7 @@ resolve_as_file(const std::filesystem::path &abs) {
         .package_root = *package_root,
         .module_name = abs.stem().string(),
         .sha256 = sha,
+        .resolved_version = "local",
         .is_package = true,
     };
   }
@@ -108,6 +118,7 @@ resolve_as_file(const std::filesystem::path &abs) {
       .package_root = abs.parent_path(),
       .module_name = abs.stem().string(),
       .sha256 = sha,
+      .resolved_version = "local",
       .is_package = false,
   };
 }
@@ -146,6 +157,7 @@ resolve_as_module_dir(const std::filesystem::path &abs,
       .package_root = package_root,
       .module_name = main_path.stem().string(),
       .sha256 = sha,
+      .resolved_version = "local",
       .is_package = true,
   };
 }
@@ -301,9 +313,13 @@ PackageResolver::parse_github_url(const std::string &url_string) {
 
   std::string url = url_string.substr(kPrefix.size());
   GitHubURL result;
+  size_t at_pos = url.rfind('@');
   result.branch =
       "main"; // Default branch (not used in v2, but kept for compat)
-
+  if (at_pos != std::string::npos) {
+    result.branch = url.substr(at_pos + 1);
+    url = url.substr(0, at_pos);
+  }
   std::istringstream iss(url);
   std::string token;
   std::vector<std::string> parts;
@@ -319,17 +335,8 @@ PackageResolver::parse_github_url(const std::string &url_string) {
                              url_string);
   }
 
-  result.owner = parts.front();
-  std::string repo_and_branch = parts.at(1);
-
-  size_t at_pos = repo_and_branch.find('@');
-  if (at_pos != std::string::npos) {
-    result.repo = repo_and_branch.substr(0, at_pos);
-    result.branch = repo_and_branch.substr(at_pos + 1);
-  } else {
-    result.repo = repo_and_branch;
-  }
-
+  result.owner = parts.at(0);
+  result.repo = parts.at(1);
   for (size_t i = 2; i < parts.size(); ++i) {
     if (i > 2) {
       result.path += '/';
@@ -360,8 +367,7 @@ std::filesystem::path PackageResolver::download_github_package(
     const std::string &owner, const std::string &repo,
     const std::string &version, const std::filesystem::path &package_subdir) {
 
-  auto repo_cache_dir =
-      cache_.cache_dir() / (repo + (version.empty() ? "" : "_" + version));
+  auto repo_cache_dir = cache_.cache_dir() / repo;
 
   if (!std::filesystem::exists(repo_cache_dir)) {
     std::cerr << "[INFO] Downloading package " << owner << "/" << repo
@@ -567,8 +573,9 @@ PackageResolver::resolve(const std::string &import_path,
 std::vector<std::filesystem::path>
 PackageResolver::discover_packages(const std::filesystem::path &root) {
   std::vector<std::filesystem::path> results;
-  if (!std::filesystem::exists(root))
+  if (!std::filesystem::exists(root)) {
     return results;
+  }
 
   for (const auto &entry :
        std::filesystem::recursive_directory_iterator(root)) {
@@ -620,6 +627,7 @@ PackageResolver::resolve_local(const std::filesystem::path &raw,
       .package_root = abs.parent_path(),
       .module_name = abs.stem().string(),
       .sha256 = sha,
+      .resolved_version = "local",
       .is_package = false,
   };
 }
@@ -628,16 +636,10 @@ PackageResolver::ResolvedImport
 PackageResolver::resolve_github_package(const std::string &import_path) {
   auto github_url = parse_github_url(import_path);
   auto [package_dir, subpath] = find_package_root_in_path(github_url);
-
-  std::string version_tag = github_url.branch;
-  if (version_tag != "main") {
-    // Version was explicitly specified via @ syntax
-  } else {
-    version_tag = "";
-  }
+  auto versioned = resolve_import_version(import_path, std::nullopt);
 
   auto root = download_github_package(github_url.owner, github_url.repo,
-                                      version_tag, package_dir);
+                                      versioned.resolved_version, package_dir);
   auto pkg_root = root;
   if (!package_dir.empty()) {
     pkg_root /= package_dir;
@@ -670,8 +672,52 @@ PackageResolver::resolve_github_package(const std::string &import_path) {
       .package_root = pkg_root,
       .module_name = module_name,
       .sha256 = "",
+      .resolved_version = versioned.resolved_version,
       .is_package = true,
   };
+}
+
+PackageResolver::VersionedImport PackageResolver::resolve_import_version(
+    const std::string &import_path,
+    const std::optional<std::string> &manifest_version) {
+  auto url = parse_github_url(import_path);
+
+  // Priority 1:
+  // Explicit version in the import itself.
+  if (url.branch != "main") {
+    return {.import_path = import_path, .resolved_version = url.branch};
+  }
+
+  // Priority 2:
+  // Version specified in falcon.yml.
+  if (manifest_version && !manifest_version->empty()) {
+    auto resolved_tag =
+        resolve_version_constraint(url.owner, url.repo, *manifest_version);
+
+    std::string result = "github.com/" + url.owner + "/" + url.repo;
+
+    if (!url.path.empty()) {
+      result += "/" + url.path;
+    }
+
+    result += "@" + resolved_tag;
+
+    return {.import_path = result, .resolved_version = resolved_tag};
+  }
+
+  // Priority 3:
+  // Latest release.
+  auto latest_tag = resolve_version_constraint(url.owner, url.repo, "*");
+
+  std::string result = "github.com/" + url.owner + "/" + url.repo;
+
+  if (!url.path.empty()) {
+    result += "/" + url.path;
+  }
+
+  result += "@" + latest_tag;
+
+  return {.import_path = result, .resolved_version = latest_tag};
 }
 
 void PackageResolver::resolve_package_dependencies(
@@ -692,39 +738,11 @@ void PackageResolver::resolve_package_dependencies(
       std::string import_path;
 
       if (dep.github) {
-        import_path = *dep.github;
+        auto versioned = resolve_import_version(
+            *dep.github,
+            dep.version.empty() ? std::nullopt : std::optional(dep.version));
 
-        // If a version constraint is specified, resolve it to a tag
-        if (!dep.version.empty() && dep.version != "*") {
-          try {
-            // Try to parse owner/repo from the import path
-            if (import_path.find("github.com/") != std::string::npos) {
-              auto dep_url = parse_github_url(import_path);
-
-              // Resolve the version constraint to a specific tag
-              std::string resolved_tag = resolve_version_constraint(
-                  dep_url.owner, dep_url.repo, dep.version);
-
-              std::cerr << "[INFO] Resolved dependency '" << dep.name
-                        << "' version constraint '" << dep.version
-                        << "' to tag: " << resolved_tag << '\n';
-
-              // Update import path to include the resolved version
-              import_path = "github.com/" + dep_url.owner + "/" + dep_url.repo +
-                            "@" + resolved_tag;
-
-              if (!dep_url.path.empty()) {
-                import_path += "/" + dep_url.path;
-              }
-            }
-          } catch (const std::exception &e) {
-            std::cerr << "[WARN] Failed to resolve version constraint '"
-                      << dep.version << "' for dependency '" << dep.name
-                      << "': " << e.what() << " (skipping version resolution)"
-                      << '\n';
-            // Continue with the original import path (may use source archive)
-          }
-        }
+        import_path = versioned.import_path;
       } else if (dep.local_path) {
         import_path = *dep.local_path;
       } else {
@@ -745,7 +763,12 @@ void PackageResolver::resolve_package_dependencies(
 std::string PackageResolver::http_get(const std::string &url) {
   std::filesystem::path temp_response =
       std::filesystem::temp_directory_path() / "curl_response.json";
-  download_file(url, temp_response.string());
+  auto result = download_file(url, temp_response);
+
+  if (!result.success) {
+    throw std::runtime_error("HTTP GET failed for " + url + ": " +
+                             result.error);
+  }
 
   if (!std::filesystem::exists(temp_response)) {
     throw std::runtime_error("Response file not created for URL: " + url);

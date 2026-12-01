@@ -146,3 +146,103 @@ TEST_F(GitHubPackageIntegrationTest,
     FAIL() << e.what();
   }
 }
+
+TEST_F(GitHubPackageIntegrationTest, VersionedModuleImportResolvesCorrectly) {
+  falcon::pm::PackageManager pm(tmp_);
+
+  const std::string import_path =
+      "github.com/falcon-autotuning/std-lib/collections/array@v1.2.5";
+
+  try {
+    auto resolved = pm.resolve_imports(tmp_ / "dummy.fal", {import_path});
+
+    ASSERT_EQ(resolved.size(), 1u);
+
+    EXPECT_TRUE(std::filesystem::exists(resolved.front().absolute_path));
+
+    EXPECT_EQ(resolved.front().module_name, "array");
+
+  } catch (const std::exception &e) {
+    FAIL() << e.what();
+  }
+}
+
+TEST_F(GitHubPackageIntegrationTest,
+       VersionedModuleImportUsesTestingDirectory) {
+  falcon::pm::PackageManager pm(tmp_);
+
+  const std::string import_path =
+      "github.com/falcon-autotuning/std-lib/testing@v1.2.5";
+
+  auto resolved = pm.resolve_imports(tmp_ / "dummy.fal", {import_path});
+
+  ASSERT_EQ(resolved.size(), 1u);
+
+  EXPECT_NE(resolved.front().package_root.string().find("testing"),
+            std::string::npos);
+
+  EXPECT_EQ(resolved.front().package_root.string().find('@'),
+            std::string::npos);
+}
+
+TEST_F(GitHubPackageIntegrationTest,
+       ExplicitImportVersionOverridesManifestVersion) {
+  falcon::pm::PackageManager pm(tmp_);
+
+  auto manifest = falcon::pm::PackageManifest::load(tmp_ / "falcon.yml");
+
+  falcon::pm::Dependency dep;
+  dep.name = "array";
+  dep.github = "github.com/falcon-autotuning/std-lib/collections/array";
+  dep.version = "v1.2.4";
+
+  manifest.dependencies.push_back(dep);
+  manifest.save(tmp_ / "falcon.yml");
+
+  const std::string import_path =
+      "github.com/falcon-autotuning/std-lib/collections/array@v1.2.5";
+
+  auto resolved = pm.resolve_imports(tmp_ / "dummy.fal", {import_path});
+
+  ASSERT_EQ(resolved.size(), 1u);
+  EXPECT_EQ(resolved.front().resolved_version, "v1.2.5");
+  EXPECT_TRUE(std::filesystem::exists(resolved.front().absolute_path));
+}
+
+TEST_F(GitHubPackageIntegrationTest,
+       ManifestVersionUsedWhenImportOmitsVersion) {
+  falcon::pm::PackageManager pm(tmp_);
+
+  auto manifest = falcon::pm::PackageManifest::load(tmp_ / "falcon.yml");
+
+  falcon::pm::Dependency dep;
+  dep.name = "array";
+  dep.github = "github.com/falcon-autotuning/std-lib/collections/array";
+  dep.version = "v1.2.5";
+
+  manifest.dependencies.push_back(dep);
+  manifest.save(tmp_ / "falcon.yml");
+
+  auto resolved = pm.resolve_imports(
+      tmp_ / "dummy.fal",
+      {"github.com/falcon-autotuning/std-lib/collections/array"});
+
+  ASSERT_EQ(resolved.size(), 1U);
+  EXPECT_EQ(resolved.front().resolved_version,
+            "v1.2.5"); // resolved from the manifest
+  EXPECT_TRUE(std::filesystem::exists(resolved.front().absolute_path));
+}
+
+TEST_F(GitHubPackageIntegrationTest, LatestVersionUsedWhenNoVersionSpecified) {
+  falcon::pm::PackageManager pm(tmp_);
+
+  auto resolved = pm.resolve_imports(
+      tmp_ / "dummy.fal",
+      {"github.com/falcon-autotuning/std-lib/collections/array"});
+
+  ASSERT_EQ(resolved.size(), 1u);
+
+  EXPECT_EQ(resolved.front().resolved_version,
+            "v1.2.5"); // is the latest version
+  EXPECT_TRUE(std::filesystem::exists(resolved.front().absolute_path));
+}
